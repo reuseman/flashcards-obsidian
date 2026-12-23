@@ -2,6 +2,7 @@ import type { IdentifiedFlashcard } from "../domain/card.js";
 import { parseNoteMetadata } from "../parse/note-metadata.js";
 import type { TextEdit } from "./apply-text-edits.js";
 import { computeCardHash, computeCueHash } from "./card-hash.js";
+import { insertCardEntries } from "./insert-card-entries.js";
 
 const V1_BLOCK_ID_RE = /^\d{13}$/;
 
@@ -69,11 +70,9 @@ export function writeCardFrontmatter(
 
   // Case B: frontmatter exists with `flashcards:` key → insert at end of its sub-block.
   if (flashcardsBlock) {
-    const insertAt = flashcardsBlock.entriesEnd;
-    // entriesEnd is positioned at the newline that starts the next sibling
-    // line (or at contentEnd). Insert `\n  q-xxxx: { hash: ... }` lines.
-    const text = `\n${newLines.join("\n")}`;
-    return { edits: [{ end: insertAt, start: insertAt, text }] };
+    return {
+      edits: [insertCardEntries(markdown, flashcardsBlock.entriesEnd, newLines)],
+    };
   }
 
   // Case C: frontmatter exists but no `flashcards:` → append key at end.

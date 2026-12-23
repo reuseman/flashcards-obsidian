@@ -5,6 +5,7 @@ import type {
 import { parseNoteMetadata } from "../parse/note-metadata.js";
 import type { TextEdit } from "./apply-text-edits.js";
 import { computeCueHash } from "./card-hash.js";
+import { insertCardEntries } from "./insert-card-entries.js";
 import { scanCardFrontmatter } from "../sync/parse-card-frontmatter.js";
 
 /**
@@ -223,9 +224,7 @@ export function writebackSyncResults(
 
   if (block) {
     // `flashcards:` exists → append inside its sub-block.
-    const insertAt = block.entriesEnd;
-    const text = `\n${insertLines.join("\n")}`;
-    edits.push({ start: insertAt, end: insertAt, text });
+    edits.push(insertCardEntries(markdown, block.entriesEnd, insertLines));
     return { edits };
   }
 

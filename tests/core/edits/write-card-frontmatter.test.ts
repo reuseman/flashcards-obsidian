@@ -196,6 +196,81 @@ describe("writeCardFrontmatter — adds entries under existing `flashcards:` key
   });
 });
 
+describe("writeCardFrontmatter — other properties after `flashcards:`", () => {
+  test("new entry goes on its own line above the next property", () => {
+    const md = [
+      "---",
+      "flashcards:",
+      "  q-aaaa: { hash: deadbeef }",
+      "cards-deck: Biology",
+      "---",
+      "",
+      "Q2:: A2 ^q-bbbb",
+    ].join("\n");
+    const card = id("q-bbbb", { front: "Q2", answer: "A2" });
+
+    const { edits } = writeCardFrontmatter({ cards: [card], markdown: md });
+
+    expect(applyTextEdits(md, edits)).toBe(
+      [
+        "---",
+        "flashcards:",
+        "  q-aaaa: { hash: deadbeef }",
+        `  q-bbbb: { hash: ${computeCardHash(card)} }`,
+        "cards-deck: Biology",
+        "---",
+        "",
+        "Q2:: A2 ^q-bbbb",
+      ].join("\n"),
+    );
+  });
+
+  test("empty `flashcards:` key followed by another property", () => {
+    const md = [
+      "---",
+      "flashcards:",
+      "cards-deck: Biology",
+      "---",
+      "",
+      "Q:: A ^q-abcd",
+    ].join("\n");
+    const card = id("q-abcd");
+
+    const { edits } = writeCardFrontmatter({ cards: [card], markdown: md });
+
+    expect(applyTextEdits(md, edits)).toBe(
+      [
+        "---",
+        "flashcards:",
+        `  q-abcd: { hash: ${computeCardHash(card)} }`,
+        "cards-deck: Biology",
+        "---",
+        "",
+        "Q:: A ^q-abcd",
+      ].join("\n"),
+    );
+  });
+
+  test("CRLF note keeps CRLF around the new entry", () => {
+    const md = [
+      "---",
+      "flashcards:",
+      "  q-aaaa: { hash: deadbeef }",
+      "cards-deck: Biology",
+      "---",
+      "",
+      "Q2:: A2 ^q-bbbb",
+    ].join("\r\n");
+    const card = id("q-bbbb", { front: "Q2", answer: "A2" });
+
+    const { edits } = writeCardFrontmatter({ cards: [card], markdown: md });
+
+    expect(applyTextEdits(md, edits)).toContain(
+      `deadbeef }\r\n  q-bbbb: { hash: ${computeCardHash(card)} }\r\ncards-deck: Biology\r\n`,
+    );
+  });
+});
+
 describe("writeCardFrontmatter — insert-only / idempotency", () => {
   test("entry already present → zero edits", () => {
     const cards = [id("q-abcd", { front: "Q", answer: "A" })];
