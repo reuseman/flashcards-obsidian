@@ -229,6 +229,72 @@ describe("writebackSyncResults — CREATE", () => {
   });
 });
 
+describe("writebackSyncResults — other properties after `flashcards:`", () => {
+  test("CREATE writes its entry above the next property", () => {
+    const md = [
+      "---",
+      "flashcards:",
+      "  q-aaaa: { nid: 1, hash: hashaaaa }",
+      "cards-deck: Biology",
+      "---",
+      "",
+      "Q2:: A2 ^q-bbbb",
+    ].join("\n");
+    const r = results({
+      creates: [
+        { nid: 2, op: createOp(makeCard("q-bbbb"), "hashbbbb"), status: "ok" },
+      ],
+    });
+
+    const { edits } = writebackSyncResults({ markdown: md, results: r });
+
+    expect(applyTextEdits(md, edits)).toBe(
+      [
+        "---",
+        "flashcards:",
+        "  q-aaaa: { nid: 1, hash: hashaaaa }",
+        "  q-bbbb: { nid: 2, hash: hashbbbb }",
+        "cards-deck: Biology",
+        "---",
+        "",
+        "Q2:: A2 ^q-bbbb",
+      ].join("\n"),
+    );
+  });
+
+  test("CREATE together with DELETE of the last entry", () => {
+    const md = [
+      "---",
+      "flashcards:",
+      "  q-aaaa: { nid: 1, hash: hashaaaa }",
+      "cards-deck: Biology",
+      "---",
+      "",
+      "Q2:: A2 ^q-bbbb",
+    ].join("\n");
+    const r = results({
+      creates: [
+        { nid: 2, op: createOp(makeCard("q-bbbb"), "hashbbbb"), status: "ok" },
+      ],
+      deletes: [{ op: deleteOp("q-aaaa", 1), status: "ok" }],
+    });
+
+    const { edits } = writebackSyncResults({ markdown: md, results: r });
+
+    expect(applyTextEdits(md, edits)).toBe(
+      [
+        "---",
+        "flashcards:",
+        "  q-bbbb: { nid: 2, hash: hashbbbb }",
+        "cards-deck: Biology",
+        "---",
+        "",
+        "Q2:: A2 ^q-bbbb",
+      ].join("\n"),
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // UPDATE writeback
 // ---------------------------------------------------------------------------
