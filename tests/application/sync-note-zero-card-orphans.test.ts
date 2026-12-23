@@ -29,10 +29,9 @@ import { bootAllV2, makeFakeFetch, ok } from "../_utils/fake-fetch.js";
  * offered to `confirmDeletions`. The card silently rots in Anki with no
  * chance for the user to weigh in, violating delete-safety (WI-4).
  *
- * Locked scope decision: only notes whose frontmatter still has CUE-BEARING
- * entries with `nid`s proceed to plan-building on a zero-card extraction.
- * Legacy (never-had-a-cue) zero-card notes keep today's `"skipped"`
- * behavior untouched.
+ * Anchored cards (hashtag, inline, cloze, v1) follow the same rule once their
+ * `^q-xxxx` anchor is gone from the body. While the anchor is still there the
+ * card was not deleted, only not parsed, so the note keeps `"skipped"`.
  */
 
 const ALL_MODELS = [ANKI_MODEL_BASIC, ANKI_MODEL_REVERSED, ANKI_MODEL_CLOZE, ANKI_MODEL_REMINDER];
@@ -172,5 +171,103 @@ describe("syncNote — zero-cards early return must not strand atomic orphans (s
       expect.objectContaining({ blockId, nid }),
     ]);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("syncNote — removing the last anchored card of a note (#255)", () => {
+  const NID = 1700000000001;
+
+  /** First sync of the note from the issue; returns the linked markdown. */
+  async function syncCard(): Promise<string> {
+    const md = "---\ntitle: Kept\n---\n\n# Question #card\nAnswer\n";
+    const { repository, currentMarkdown } = makeFakeRepository(md);
+    const { fetch } = makeFakeFetch([
+      ...bootAllV2(ALL_MODELS),
+      ok(["Default"]),
+      ok(NID),
+    ]);
+    await syncNote({
+      ankiClient: new AnkiConnectClient({ fetch }),
+      generateBlockId: () => "q-abcd",
+      note: makeNote(md),
+      repository,
+      settings: settingsWith(),
+      vaultName: VAULT,
+    });
+    expect(currentMarkdown()).toContain("^q-abcd");
+    return currentMarkdown();
+  }
+
+  /** Delete the card but leave the frontmatter alone, as a user would. */
+  function removeCard(markdown: string): string {
+    return markdown.slice(0, markdown.indexOf("# Question"));
+  }
+
+  it("deletes the Anki note and its frontmatter entry after confirmation", async () => {
+    const md = removeCard(await syncCard());
+    const confirmDeletions = vi.fn(async () => true);
+    const { repository, currentMarkdown } = makeFakeRepository(md);
+    const { calls, fetch } = makeFakeFetch([...bootAllV2(ALL_MODELS), ok(null)]);
+
+    const result = await syncNote({
+      ankiClient: new AnkiConnectClient({ fetch }),
+      confirmDeletions,
+      note: makeNote(md),
+      repository,
+      settings: settingsWith({ confirmBeforeDelete: true }),
+      vaultName: VAULT,
+    });
+
+    expect(result.status).toBe("ok");
+    expect(confirmDeletions).toHaveBeenCalledWith([
+      expect.objectContaining({ blockId: "q-abcd", nid: NID }),
+    ]);
+    expect(calls.filter((call) => call.action === "deleteNotes")).toEqual([
+      { action: "deleteNotes", params: { notes: [NID] } },
+    ]);
+    expect(parseCardFrontmatter(currentMarkdown()).entries).toEqual([]);
+    expect(currentMarkdown()).toContain("title: Kept");
+  });
+
+  it("keeps the Anki note when the deletion is declined", async () => {
+    const md = removeCard(await syncCard());
+    const { repository, currentMarkdown } = makeFakeRepository(md);
+    const { calls, fetch } = makeFakeFetch([]);
+    const confirmDeletions = vi.fn(async () => false);
+
+    await syncNote({
+      ankiClient: new AnkiConnectClient({ fetch }),
+      confirmDeletions,
+      note: makeNote(md),
+      repository,
+      settings: settingsWith({ confirmBeforeDelete: true }),
+      vaultName: VAULT,
+    });
+
+    expect(confirmDeletions).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+    expect(currentMarkdown()).toBe(md);
+  });
+
+  it("does not treat a card that is only no longer parsed as deleted", async () => {
+    const md = await syncCard();
+    const { repository, currentMarkdown } = makeFakeRepository(md);
+    const { calls, fetch } = makeFakeFetch([]);
+
+    const result = await syncNote({
+      ankiClient: new AnkiConnectClient({ fetch }),
+      note: makeNote(md),
+      repository,
+      // The tag was renamed in settings, so `#card` no longer parses.
+      settings: settingsWith({
+        confirmBeforeDelete: false,
+        hashtag: { basicTag: "flashcard", enabled: true },
+      }),
+      vaultName: VAULT,
+    });
+
+    expect(result.status).toBe("skipped");
+    expect(calls).toHaveLength(0);
+    expect(currentMarkdown()).toBe(md);
   });
 });

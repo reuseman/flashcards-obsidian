@@ -71,33 +71,19 @@ export function previewSyncPlan(
   const frontmatter = parseCardFrontmatter(markdown);
 
   if (cards.length === 0) {
-    // Final-review fix #2 (spec §4.2): a note that previously synced an
-    // atomic card can be edited down to zero extracted cards (thin note, or
-    // the `test:` key removed) while its frontmatter still carries a
-    // cue-bearing entry with a live `nid`. That orphan must still reach
-    // delete-safety, so we fall through to plan-building (with an empty
-    // card set) instead of short-circuiting. Legacy zero-card notes that
-    // never had a cue entry keep the unconditional skip.
-    const hasCueOrphan = frontmatter.entries.some(
-      (e) => e.cue !== undefined && e.nid !== undefined,
+    // A note can lose its last card while its `flashcards:` map still links
+    // to live Anki notes, so orphans must reach delete-safety here too. An
+    // entry whose anchor is still in the body is not an orphan: its card is
+    // there but not parsed (changed separator or tag, legacy v1 syntax), and
+    // deleting it would throw away review history. Atomic entries never have
+    // a body anchor, so they always count as orphans.
+    const orphans = frontmatter.entries.filter(
+      (entry) => !markdown.includes(`^${entry.blockId}`),
     );
-    if (!hasCueOrphan) {
-      return {
-        cards: [],
-        create: 0,
-        delete: 0,
-        frontmatter,
-        identifiedCards: [],
-        insertEdits: [],
-        lints,
-        plan: { create: [], delete: [], update: [] },
-        update: 0,
-      };
-    }
     const plan = buildSyncPlan({
       cards: [],
       computeHash: computeCardHash,
-      frontmatter,
+      frontmatter: { ...frontmatter, entries: orphans },
     });
     return {
       cards: [],
