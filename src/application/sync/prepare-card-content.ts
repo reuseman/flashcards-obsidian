@@ -45,7 +45,7 @@ export interface PreparedCardContent {
   desiredFieldHashes: ReadonlyMap<string, string>;
   hasDynamicDependencies: boolean;
   preparedCardsByBlockId: ReadonlyMap<string, IdentifiedFlashcard>;
-  refs: MediaRef[];
+  refsByBlockId: ReadonlyMap<string, MediaRef[]>;
   renderedCardsByBlockId: ReadonlyMap<string, RenderedCard>;
   resolutionErrors: MediaResolutionError[];
   upload?: () => Promise<void>;
@@ -53,7 +53,6 @@ export interface PreparedCardContent {
 
 interface PrepareCardContentInput {
   cards: IdentifiedFlashcard[];
-  markdown: string;
   mediaPipeline?: MediaPipeline;
   notePath: string;
   resolveLink?: (target: string, sourcePath: string) => string | null;
@@ -62,13 +61,41 @@ interface PrepareCardContentInput {
   vaultName: string;
 }
 
+function extractCardMediaRefs(card: IdentifiedFlashcard): MediaRef[] {
+  return [
+    ...extractMedia(card.front),
+    ...extractMedia(card.answer),
+    ...(card.context !== undefined ? extractMedia(card.context) : []),
+  ];
+}
+
+function cardHasWikilink(card: IdentifiedFlashcard): boolean {
+  return (
+    HAS_WIKILINK_RE.test(card.front) ||
+    HAS_WIKILINK_RE.test(card.answer) ||
+    (card.context !== undefined && HAS_WIKILINK_RE.test(card.context))
+  );
+}
+
 /** Resolve dynamic content and render every desired Anki field once. */
 export async function prepareCardContent(
   input: PrepareCardContentInput,
 ): Promise<PreparedCardContent> {
-  const refs = input.trace.span("media.resolve", () =>
-    extractMedia(input.markdown),
-  );
+  const { refs, refsByBlockId } = input.trace.span("media.resolve", () => {
+    const byBlockId = new Map<string, MediaRef[]>();
+    const uniqueRefs: MediaRef[] = [];
+    const seenFilenames = new Set<string>();
+    for (const card of input.cards) {
+      const cardRefs = extractCardMediaRefs(card);
+      byBlockId.set(card.blockId, cardRefs);
+      for (const ref of cardRefs) {
+        if (seenFilenames.has(ref.filename)) continue;
+        seenFilenames.add(ref.filename);
+        uniqueRefs.push(ref);
+      }
+    }
+    return { refs: uniqueRefs, refsByBlockId: byBlockId };
+  });
   const media =
     input.mediaPipeline && refs.length > 0
       ? await input.trace.span("media.prepare", () =>
@@ -112,16 +139,16 @@ export async function prepareCardContent(
   return {
     desiredFieldHashes,
     hasDynamicDependencies:
-      refs.length > 0 || HAS_WIKILINK_RE.test(input.markdown),
+      refs.length > 0 || input.cards.some(cardHasWikilink),
     preparedCardsByBlockId,
-    refs,
+    refsByBlockId,
     renderedCardsByBlockId,
     resolutionErrors: media.errors,
     ...(media.upload ? { upload: media.upload } : {}),
   };
 }
 
-/** Remove only operations whose source range contains unresolved media. */
+/** Remove only operations whose card content references unresolved media. */
 export function dropCardsWithUnresolvedMedia(
   plan: SyncPlan,
   content: PreparedCardContent,
@@ -136,16 +163,15 @@ export function dropCardsWithUnresolvedMedia(
   const keepResolvedCard = (operation: {
     card: IdentifiedFlashcard;
   }): boolean => {
-    const errors = content.refs.flatMap((ref) => {
-      if (
-        ref.start < operation.card.source.startOffset ||
-        ref.end > operation.card.source.endOffset
-      ) {
-        return [];
-      }
+    const cardRefs = content.refsByBlockId.get(operation.card.blockId) ?? [];
+    const seen = new Set<string>();
+    const errors: MediaResolutionError[] = [];
+    for (const ref of cardRefs) {
+      if (seen.has(ref.filename)) continue;
+      seen.add(ref.filename);
       const error = errorsByFilename.get(ref.filename);
-      return error ? [error] : [];
-    });
+      if (error) errors.push(error);
+    }
     if (errors.length === 0) return true;
 
     mediaErrors.push({ blockId: operation.card.blockId, errors });
