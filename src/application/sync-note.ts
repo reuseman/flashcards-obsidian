@@ -141,7 +141,6 @@ export async function syncNote(input: SyncNoteInput): Promise<SyncNoteResult> {
   });
   const content = await prepareCardContent({
     cards: source.identifiedCards,
-    markdown: input.note.markdown,
     ...(input.mediaPipeline ? { mediaPipeline: input.mediaPipeline } : {}),
     notePath: input.note.path,
     ...(input.resolveLink ? { resolveLink: input.resolveLink } : {}),
